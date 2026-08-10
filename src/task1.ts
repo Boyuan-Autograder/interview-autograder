@@ -1,30 +1,5 @@
-import { accessSync, constants } from "node:fs";
-import { delimiter, join } from "node:path";
+import { commandExists, check } from "./commands.js";
 import type { GradingTask, TestResult, TaskResult } from "./types.js";
-
-// 跨平台检查命令是否存在于 PATH 中（不依赖 POSIX `command -v`）。
-function commandExists(cmd: string): boolean {
-  const pathDirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  const candidates =
-    process.platform === "win32"
-      ? [cmd, `${cmd}.exe`, `${cmd}.cmd`, `${cmd}.bat`]
-      : [cmd];
-  for (const dir of pathDirs) {
-    for (const name of candidates) {
-      try {
-        accessSync(join(dir, name), constants.X_OK);
-        return true;
-      } catch {
-        // keep searching
-      }
-    }
-  }
-  return false;
-}
-
-function check(name: string, passed: boolean, points: number): TestResult {
-  return { name, passed, points: passed ? points : 0 };
-}
 
 export const task1: GradingTask = {
   id: "task1",

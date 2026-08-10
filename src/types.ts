@@ -24,3 +24,10 @@ export interface GradingTask {
   maxScore: number;
   run(): TaskResult;
 }
+
+// task3 的 quiz 选择题（数据结构与旧仓库 questions.qmd 一致）。
+export interface QuizQuestion {
+  question: string;
+  options: Record<string, string>;
+  answer: string;
+}
