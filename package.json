@@ -1,0 +1,25 @@
+{
+  "name": "@boyuan-it-club/autograder",
+  "version": "0.1.0",
+  "description": "本地评测 + 报告解密工具：跑四个 task 的环境检查并生成加密报告单",
+  "type": "module",
+  "bin": {
+    "autograding": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0"
+  }
+}
