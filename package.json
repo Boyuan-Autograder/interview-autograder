@@ -10,7 +10,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-quiz.mjs",
     "test": "npm run build && node --test test/*.test.js",
     "typecheck": "tsc --noEmit"
   },

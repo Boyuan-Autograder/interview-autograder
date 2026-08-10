@@ -1,13 +1,15 @@
-import { readSync } from "node:fs";
+import { readFileSync, readSync } from "node:fs";
 import { runsOk, runOutput, check } from "./commands.js";
 import type { GradingTask, QuizQuestion, TestResult, TaskResult } from "./types.js";
-import quizData from "./quiz.json" with { type: "json" };
 
 const CONTAINER = "autograding-task3";
 const EXPECTED_CONTENT = "Docker is awesome!";
 const QUIZ_TOTAL = 50;
 
-const quiz: QuizQuestion[] = quizData as QuizQuestion[];
+// 运行时读取 JSON 数据文件（比 `import ... with { type: "json" }` 兼容更多 Node 版本）。
+const quiz: QuizQuestion[] = JSON.parse(
+  readFileSync(new URL("./quiz.json", import.meta.url), "utf8")
+);
 
 // 阻塞式读取 stdin 的一行。候选人在交互终端逐行作答；
 // 管道输入（含测试）同样一行一读。EOF/失败返回 null。
@@ -71,10 +73,8 @@ export const task3: GradingTask = {
   maxScore: 100,
   run(): TaskResult {
     const results: TestResult[] = [];
-    let score = 0;
     const add = (name: string, passed: boolean, points: number): void => {
       results.push(check(name, passed, points));
-      if (passed) score += points;
     };
 
     const ready = containerReady();
@@ -93,6 +93,7 @@ export const task3: GradingTask = {
 
     runQuiz(add);
 
+    const score = results.reduce((sum, r) => sum + r.points, 0);
     return { score, max_score: this.maxScore, test_results: results };
   },
 };
