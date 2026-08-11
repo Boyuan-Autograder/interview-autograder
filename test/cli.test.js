@@ -53,11 +53,13 @@ if (a[0] === "exec") {
   process.exit(1);
 }
 if (a[0] === "compose") {
-  const sub = a.find((x) => ["version", "up", "ps", "down"].includes(x));
+  const sub = a.find((x) => ["version", "ps"].includes(x));
   if (sub === "version") process.exit(ok(e.FAKE_DOCKER_COMPOSE_OK) ? 0 : 1);
-  if (sub === "up") process.exit(ok(e.FAKE_DOCKER_COMPOSE_UP_OK) ? 0 : 1);
-  if (sub === "ps") { console.log("autograding-task2-nginx Running"); process.exit(0); }
-  if (sub === "down") process.exit(ok(e.FAKE_DOCKER_COMPOSE_DOWN_OK) ? 0 : 1);
+  // grader 不再调 up/down（ADR-0002）；ps 由 FAKE_NGINX_RUNNING 决定容器是否在运行。
+  if (sub === "ps") {
+    if (ok(e.FAKE_NGINX_RUNNING)) { console.log("autograding-task2-nginx Running"); process.exit(0); }
+    console.log(""); process.exit(1);
+  }
   process.exit(0);
 }
 process.exit(0);
@@ -510,21 +512,21 @@ test("task2 Compose Installed fails when docker compose version fails", () => {
   const t2 = readReportFromDisk().tasks.task2.test_results;
   assert.equal(t2.find((x) => x.name === "Docker Compose Installed Check").passed, false);
 });
-
-test("task2 Compose Up Nginx fails when curl misses the nginx page", () => {
+test("task2 Nginx Service Reachable Check fails when curl misses nginx page", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   runGrade({ binDir, env: { FAKE_CURL_BODY: "<html>error page</html>" } });
   const t2 = readReportFromDisk().tasks.task2.test_results;
-  assert.equal(t2.find((x) => x.name === "Compose Up Nginx Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "Nginx Service Reachable Check").passed, false);
 });
 
-test("task2 Compose Up Nginx fails when compose up fails", () => {
+test("task2 Nginx Service Reachable Check fails when nginx not reachable", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  runGrade({ binDir, env: { FAKE_DOCKER_COMPOSE_UP_OK: "false" } });
+  // 候选人忘了先 up：ps 显示容器不在 + curl 连接失败
+  runGrade({ binDir, env: { FAKE_NGINX_RUNNING: "false", FAKE_CURL_OK: "false" } });
   const t2 = readReportFromDisk().tasks.task2.test_results;
-  assert.equal(t2.find((x) => x.name === "Compose Up Nginx Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "Nginx Service Reachable Check").passed, false);
 });
 
 test("task2 all checks sum to 100 points", () => {

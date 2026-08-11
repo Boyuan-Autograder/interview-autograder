@@ -59,7 +59,7 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
 | task | 检查内容 | 满分 |
 | --- | --- | --- |
 | task1 | OS/WSL 环境、Git≥2.30、Python≥3.10、Node≥20、SSH 密钥配置 | 100 |
-| task2 | Docker 已装、服务运行、用户权限、hello-world、Compose 已装、Compose 拉起验证 nginx | 100 |
+| task2 | Docker 已装、服务运行、用户权限、hello-world、Compose 已装、候选人手动 up 后 grader 验证 nginx 可达 | 100 |
 | task3 | 容器内文件操作（目录/文件/内容/复制/tar 打包）+ 15 道 quiz | 100 |
 | task4 | Makefile：make 生成 zip、zip 含全部文件、make clean（工作区在 task4/） | 100 |
 | task5 | Git：分支创建、提交、合并验证（task5-git 分支修 greet.sh 合回 main） | 100 |

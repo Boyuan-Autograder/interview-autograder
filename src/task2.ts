@@ -21,14 +21,13 @@ function composeInstalled(): boolean {
   return runsOk("docker compose version") || runsOk("docker-compose --version");
 }
 
-// Compose 拉起验证：up 成功 + 容器 running + curl 命中 nginx 默认页 + down 清理，全过才给分。
-function composeUpVerifiesNginx(): boolean {
-  const upOk = runsOk(`docker compose -f ${COMPOSE_FILE} up -d`);
-  const running = upOk && /(up|running)/i.test(runOutput(`docker compose -f ${COMPOSE_FILE} ps`) ?? "");
+// Compose 验证：候选人已手动 `up` 拉起 nginx，grader 只做只读验证——
+// `docker compose ps` 确认容器 running + `curl` 命中 nginx 默认页。grader 不调 up/down（ADR-0002）。
+function nginxServiceReachable(): boolean {
+  const running = /(up|running)/i.test(runOutput(`docker compose -f ${COMPOSE_FILE} ps`) ?? "");
   const curlHit =
     running && (runOutput(`curl -s ${NGINX_URL}`) ?? "").includes(NGINX_EXPECT);
-  const cleaned = runsOk(`docker compose -f ${COMPOSE_FILE} down`);
-  return upOk && running && curlHit && cleaned;
+  return running && curlHit;
 }
 
 export const task2: GradingTask = {
@@ -45,7 +44,7 @@ export const task2: GradingTask = {
         15
       ),
       check("Docker Compose Installed Check", composeInstalled(), 15),
-      check("Compose Up Nginx Check", composeUpVerifiesNginx(), 25),
+      check("Nginx Service Reachable Check", nginxServiceReachable(), 25),
     ];
     const score = results.reduce((sum, r) => sum + r.points, 0);
     return { score, max_score: this.maxScore, test_results: results };
