@@ -14,8 +14,8 @@
 ```bash
 npx autograding grade
 # 交互式逐题作答 task3 的 15 道 quiz，生成加密报告单 autograding_report.json
-npx autograding grade --answers B,D,B,B,C,C,B,C,B,D,C,D,C,B,C
-# 非交互：答案用逗号分隔一次性传入（同 AUTOGRADING_ANSWERS 环境变量 / quiz-answers.txt 文件）
+npx autograding grade --answers <15 道题答案，逗号分隔的 A-D>
+# 非交互：答案一次性传入（同 AUTOGRADING_ANSWERS 环境变量 / quiz-answers.txt 文件）
 npx autograding decrypt autograding_report.json
 # 终端打印 Markdown 得分面板
 ```
