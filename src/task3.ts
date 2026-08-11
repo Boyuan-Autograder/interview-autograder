@@ -1,10 +1,12 @@
-import { readFileSync, readSync } from "node:fs";
+import { readFileSync, readSync, existsSync } from "node:fs";
 import { runsOk, runOutput, check } from "./commands.js";
 import type { GradingTask, QuizQuestion, TestResult, TaskResult } from "./types.js";
 
 const CONTAINER = "autograding-task3";
 const EXPECTED_CONTENT = "Docker is awesome!";
 const QUIZ_TOTAL = 50;
+// 非交互答案来源之一：仓库根目录下的答案文件（逗号/空白分隔的 A-D）。
+const QUIZ_ANSWERS_FILE = "quiz-answers.txt";
 
 // 运行时读取 JSON 数据文件（比 `import ... with { type: "json" }` 兼容更多 Node 版本）。
 const quiz: QuizQuestion[] = JSON.parse(
@@ -39,29 +41,77 @@ function containerReady(): boolean {
   return false;
 }
 
-// 逐个出题，从 stdin 读答案并判定。Q1-5 各 4 分、Q6-15 各 3 分（共 50 分）。
+// 从原始文本解析答案：按逗号/空白分隔，统一大写，只保留 A-D 字母。
+function parseAnswerList(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => /^[A-D]$/.test(s));
+}
+
+// 收集非交互答案，来源优先级：
+//   1. AUTOGRADING_ANSWERS 环境变量（CLI 的 --answers/-a 会写入它）
+//   2. 仓库根目录 quiz-answers.txt
+// 返回空数组表示未提供外部答案。
+function loadExternalAnswers(): string[] {
+  const env = process.env.AUTOGRADING_ANSWERS;
+  if (env) {
+    const parsed = parseAnswerList(env);
+    if (parsed.length > 0) return parsed;
+  }
+  if (existsSync(QUIZ_ANSWERS_FILE)) {
+    try {
+      return parseAnswerList(readFileSync(QUIZ_ANSWERS_FILE, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+// 逐个出题判分。Q1-5 各 4 分、Q6-15 各 3 分（共 50 分）。
+// 答案来源：--answers/AUTOGRADING_ANSWERS/quiz-answers.txt > 交互式 stdin。
+// 非交互且无外部答案 → 整份 quiz 记 0 分，不打印题目、不阻塞（CI 安全）。
 function runQuiz(add: (name: string, passed: boolean, points: number) => void): void {
   const count = quiz.length;
   const base = Math.floor(QUIZ_TOTAL / count);
   const remainder = QUIZ_TOTAL % count;
+  const autoAnswers = loadExternalAnswers();
+  const interactive = process.stdin.isTTY === true;
+
+  if (!interactive && autoAnswers.length === 0) {
+    process.stdout.write(
+      "task3: quiz answers not provided " +
+        "(missed --answers/AUTOGRADING_ANSWERS/quiz-answers.txt); scoring 0 for the quiz.\n"
+    );
+    for (let i = 0; i < count; i++) {
+      add(`Quiz Question ${i + 1}`, false, i < remainder ? base + 1 : base);
+    }
+    return;
+  }
 
   for (let i = 0; i < count; i++) {
     const q = quiz[i];
-    process.stdout.write(`\nQuestion ${i + 1}/${count}: ${q.question}\n`);
-    for (const letter of Object.keys(q.options).sort()) {
-      process.stdout.write(`  ${letter}. ${q.options[letter]}\n`);
-    }
     const points = i < remainder ? base + 1 : base;
+    // 交互式才打印题目；外部答案模式下静默判分。
+    if (interactive) {
+      process.stdout.write(`\nQuestion ${i + 1}/${count}: ${q.question}\n`);
+      for (const letter of Object.keys(q.options).sort()) {
+        process.stdout.write(`  ${letter}. ${q.options[letter]}\n`);
+      }
+    }
 
-    let answer: string | null = null;
-    while (answer === null) {
-      process.stdout.write("Your choice (A/B/C/D): ");
-      answer = readLineSync();
-      if (answer === null) break; // stdin 关闭，剩余题按未作答处理
-      answer = answer.trim().toUpperCase();
-      if (!(answer in q.options)) {
-        process.stdout.write("Invalid input. Please enter A, B, C, or D.\n");
-        answer = null;
+    let answer: string | null = autoAnswers[i] ?? null;
+    if (answer === null && interactive) {
+      while (answer === null) {
+        process.stdout.write("Your choice (A/B/C/D): ");
+        answer = readLineSync();
+        if (answer === null) break; // stdin 关闭，剩余题按未作答处理
+        answer = answer.trim().toUpperCase();
+        if (!(answer in q.options)) {
+          process.stdout.write("Invalid input. Please enter A, B, C, or D.\n");
+          answer = null;
+        }
       }
     }
     add(`Quiz Question ${i + 1}`, answer === q.answer, points);

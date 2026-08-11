@@ -593,7 +593,7 @@ test("task3 file operations sum to 50 points", () => {
 test("task3 quiz awards all 50 points for all-correct answers", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  runGrade({ binDir, input: QUIZ_CORRECT.map((a) => `${a}\n`).join("") });
+  runGrade({ binDir, env: { AUTOGRADING_ANSWERS: QUIZ_CORRECT.join(",") } });
   const t3 = readReportFromDisk().tasks.task3;
   const quizResults = t3.test_results.filter((x) => x.name.startsWith("Quiz Question "));
   assert.equal(quizResults.length, 15);
@@ -604,7 +604,7 @@ test("task3 quiz awards all 50 points for all-correct answers", () => {
 test("task3 quiz scores 0 for all-wrong answers", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  runGrade({ binDir, input: ALL_A });
+  runGrade({ binDir, env: { AUTOGRADING_ANSWERS: Array(15).fill("A").join(",") } });
   const t3 = readReportFromDisk().tasks.task3;
   const quizResults = t3.test_results.filter((x) => x.name.startsWith("Quiz Question "));
   assert.equal(quizResults.length, 15);
@@ -615,12 +615,43 @@ test("task3 quiz scores 0 for all-wrong answers", () => {
 test("task3 quiz point split is Q1-5=4 and Q6-15=3", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  runGrade({ binDir, input: QUIZ_CORRECT.map((a) => `${a}\n`).join("") });
+  runGrade({ binDir, env: { AUTOGRADING_ANSWERS: QUIZ_CORRECT.join(",") } });
   const quizResults = readReportFromDisk().tasks.task3.test_results.filter((x) =>
     x.name.startsWith("Quiz Question ")
   );
   for (let i = 0; i < 5; i++) assert.equal(quizResults[i].points, 4);
   for (let i = 5; i < 15; i++) assert.equal(quizResults[i].points, 3);
+});
+
+test("task3 quiz scores 0 in non-interactive mode without answers (no hang)", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  const res = runGrade({ binDir, env: { AUTOGRADING_ANSWERS: "" } });
+  assert.equal(res.status, 0, res.stderr);
+  const quizResults = readReportFromDisk().tasks.task3.test_results.filter((x) =>
+    x.name.startsWith("Quiz Question ")
+  );
+  assert.equal(quizResults.length, 15);
+  assert.equal(quizResults.filter((q) => q.passed).length, 0);
+  assert.match(res.stdout, /quiz answers not provided/);
+});
+
+test("grade --answers flag feeds quiz answers without stdin", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  const fullEnv = { ...process.env };
+  fullEnv.PATH = `${binDir}${delimiter}${process.env.PATH ?? ""}`;
+  const res = spawnSync(
+    process.execPath,
+    [CLI_PATH, "grade", "--answers", QUIZ_CORRECT.join(",")],
+    { cwd: dir, encoding: "utf8", env: fullEnv, timeout: 120000 }
+  );
+  assert.equal(res.status, 0, res.stderr);
+  const quizResults = readReportFromDisk().tasks.task3.test_results.filter((x) =>
+    x.name.startsWith("Quiz Question ")
+  );
+  assert.equal(quizResults.length, 15);
+  for (const q of quizResults) assert.equal(q.passed, true);
 });
 
 // ── task4（工作区在 task4/ 子目录）────────────────────────────────────────

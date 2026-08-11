@@ -13,7 +13,9 @@
 
 ```bash
 npx autograding grade
-# 生成加密报告单 autograding_report.json，commit & push 即可提交
+# 交互式逐题作答 task3 的 15 道 quiz，生成加密报告单 autograding_report.json
+npx autograding grade --answers B,D,B,B,C,C,B,C,B,D,C,D,C,B,C
+# 非交互：答案用逗号分隔一次性传入（同 AUTOGRADING_ANSWERS 环境变量 / quiz-answers.txt 文件）
 npx autograding decrypt autograding_report.json
 # 终端打印 Markdown 得分面板
 ```
@@ -30,8 +32,10 @@ npx autograding grade    # 在任意目录跑，task4 会在当前工作目录�
 
 | 命令 | 作用 |
 | --- | --- |
-| `autograding grade` | 跑五个 task 的环境检查，生成加密报告单 `autograding_report.json` |
+| `autograding grade [--answers A,B,C,...]` | 跑五个 task 的环境检查，生成加密报告单 `autograding_report.json` |
 | `autograding decrypt <path>` | 解密报告单，打印 Markdown（也用于写入 `$GITHUB_STEP_SUMMARY`） |
+
+task3 的 15 道 quiz 答案来源按优先级：`--answers` 参数 / `AUTOGRADING_ANSWERS` 环境变量 / 仓库根目录 `quiz-answers.txt`（逗号或空白分隔的 A-D，可含换行）→ 交互式终端逐题作答。非交互环境（CI/管道）且未提供外部答案时，quiz 记 0 分并打印一行提示，**不会阻塞或挂起**。
 
 grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环境（OS/git/python3/node/SSH/Docker/Compose），在云端 runner 上跑没有意义；task4 检查候选人在 `task4/` 子目录写的 Makefile；task5 检查候选人在本地派生仓内做的 git 分支/提交/合并。decrypt 只负责解密展示，不参与评测。
 
@@ -64,7 +68,7 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
 | task4 | Makefile：make 生成 zip、zip 含全部文件、make clean（工作区在 task4/） | 100 |
 | task5 | Git：分支创建、提交、合并验证（task5-git 分支修 greet.sh 合回 main） | 100 |
 
-task3 的 quiz 题目存在 `src/quiz.json`（15 题，Q1-5 各 4 分、Q6-15 各 3 分），grade 时逐题在终端作答。
+task3 的 quiz 题目存在 `src/quiz.json`（15 题，Q1-5 各 4 分、Q6-15 各 3 分），grade 时逐题判分，作答方式见上文「命令」。
 
 ## 密钥与安全
 
