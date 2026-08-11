@@ -282,9 +282,6 @@ function readReportFromDisk() {
   return readReport(join(dir, "autograding_report.json"));
 }
 
-const t = (name, id) =>
-  readReportFromDisk().tasks[id].test_results.find((x) => x.name === name);
-
 function setupSshDir(withKey) {
   const sshHome = join(dir, "sshhome");
   if (withKey) {
