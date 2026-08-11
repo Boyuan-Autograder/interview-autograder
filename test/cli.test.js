@@ -23,7 +23,7 @@ const CLI_PATH = join(TEST_DIR, "..", "dist", "cli.js");
 const QUIZ_CORRECT = ["B", "D", "B", "B", "C", "C", "B", "C", "B", "D", "C", "D", "C", "B", "C"];
 const ALL_A = "A\n".repeat(15);
 
-const TASK_IDS = ["task1", "task2", "task3", "task4"];
+const TASK_IDS = ["task1", "task2", "task3", "task4", "task5"];
 
 // 假 docker：通过环境变量开关控制各项检查的 pass/fail，避免依赖真实 Docker。
 // 覆盖 task2 的 compose 检查、task3 的容器操作 + tar 打包。
@@ -296,7 +296,7 @@ function setupSshDir(withKey) {
   return { HOME: sshHome, USERPROFILE: sshHome };
 }
 
-test("cli grade writes autograding_report.json with all four tasks", () => {
+test("cli grade writes autograding_report.json with all five tasks", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   const res = runGrade({ binDir });
@@ -324,7 +324,7 @@ test("grade produces an encrypted payload that decrypts round-trips", () => {
   assert.ok(Array.isArray(report.tasks.task1.test_results));
 });
 
-test("cli decrypt prints a Markdown dashboard with all four tasks", () => {
+test("cli decrypt prints a Markdown dashboard with all five tasks", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   runGrade({ binDir });
@@ -337,6 +337,7 @@ test("cli decrypt prints a Markdown dashboard with all four tasks", () => {
   assert.match(out, /Docker Installed Check/);
   assert.match(out, /Directory Creation/);
   assert.match(out, /make_all_creates_zip/);
+  assert.match(out, /Branch Creation/);
 });
 
 test("formatAsMarkdown renders a known report deterministically", () => {
@@ -681,5 +682,161 @@ test("task4 make_clean_works fails when clean leaves artifacts", () => {
   const t4 = readReportFromDisk().tasks.task4.test_results;
   assert.equal(t4.find((x) => x.name === "make_all_creates_zip").passed, true);
   assert.equal(t4.find((x) => x.name === "make_clean_works").passed, false);
+});
+
+// ── task5（用真 git 夹具，本机 git 是本地确定性命令）─────────────────────
+
+const FIXED_GREET = '#!/bin/bash\nname="博远"\necho "Hello, $name!"\n';
+const BUGGY_GREET = '#!/bin/bash\nname="博远"\necho "Hello, $nam!"\n';
+
+function writeGreet(content) {
+  mkdirSync(join(dir, "task5"), { recursive: true });
+  writeFileSync(join(dir, "task5", "greet.sh"), content, "utf8");
+}
+
+// 建一个真实 git 仓库夹具（只含 task5/greet.sh），返回一个不覆写 git 的 bin 目录。
+function setupGitRepo() {
+  const binDir = fakeBinDir();
+  writeToolBins(binDir); // docker/make/curl/node/python3/ssh，不含 git
+  const git = (...args) => {
+    const res = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+    return res.stdout;
+  };
+  git("init", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@test");
+  // 关闭 CRLF 转换，保证工作区 greet.sh 保持 LF —— 否则 Windows 上 checkout 会把行尾
+  // 转成 CRLF，$name 变量尾随 \r，bash 输出 "Hello, 博远\r!" 与预期不符。
+  git("config", "core.autocrlf", "false");
+  return { binDir, git };
+}
+
+const t5 = (name) =>
+  readReportFromDisk().tasks.task5.test_results.find((x) => x.name === name);
+
+test("task5 all checks pass for a complete fix-and-merge workflow", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeGreet(FIXED_GREET);
+  git("add", "task5/greet.sh");
+  git("commit", "-m", "task5: fix variable name typo");
+  git("checkout", "main");
+  git("merge", "--no-ff", "task5-git", "-m", "task5: merge fix");
+  runGrade({ binDir });
+  const report = readReportFromDisk().tasks.task5;
+  assert.equal(report.score, 100, JSON.stringify(report.test_results));
+  for (const x of report.test_results) assert.equal(x.passed, true);
+});
+
+test("task5 works with a fast-forward merge too", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeGreet(FIXED_GREET);
+  git("add", "task5/greet.sh");
+  git("commit", "-m", "task5: fix typo");
+  git("checkout", "main");
+  git("merge", "task5-git"); // ff
+  runGrade({ binDir });
+  assert.equal(readReportFromDisk().tasks.task5.score, 100);
+});
+
+test("task5 scores 0 when no task5-git branch exists", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  runGrade({ binDir });
+  const report = readReportFromDisk().tasks.task5;
+  for (const x of report.test_results) assert.equal(x.passed, false);
+  assert.equal(report.score, 0);
+});
+
+test("task5 commit check fails when branch has no commit", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git"); // 建分支但不提交
+  git("checkout", "main");
+  runGrade({ binDir });
+  assert.equal(t5("Branch Creation").passed, true);
+  assert.equal(t5("Commit").passed, false);
+  assert.equal(readReportFromDisk().tasks.task5.score, 30);
+});
+
+test("task5 commit check fails when commit does not touch greet.sh", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeFileSync(join(dir, "other.txt"), "unrelated");
+  git("add", ".");
+  git("commit", "-m", "task5: unrelated change");
+  git("checkout", "main");
+  runGrade({ binDir });
+  assert.equal(t5("Branch Creation").passed, true);
+  assert.equal(t5("Commit").passed, false);
+  assert.equal(readReportFromDisk().tasks.task5.score, 30);
+});
+
+test("task5 commit check fails when commit message lacks task5", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeGreet(FIXED_GREET);
+  git("add", "task5/greet.sh");
+  git("commit", "-m", "fix greeting"); // 无 task5 子串
+  git("checkout", "main");
+  runGrade({ binDir });
+  assert.equal(t5("Commit").passed, false);
+});
+
+test("task5 merge check fails when fix is not merged to main", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeGreet(FIXED_GREET);
+  git("add", "task5/greet.sh");
+  git("commit", "-m", "task5: fix typo");
+  // 不合并，切回 main（main 上 greet 仍是坏的）
+  git("checkout", "main");
+  runGrade({ binDir });
+  assert.equal(t5("Branch Creation").passed, true);
+  assert.equal(t5("Commit").passed, true);
+  assert.equal(t5("Merge / Verify").passed, false);
+  assert.equal(readReportFromDisk().tasks.task5.score, 60);
+});
+
+test("task5 score partition: Branch=30, Commit=30, Merge=40", () => {
+  const { binDir, git } = setupGitRepo();
+  writeGreet(BUGGY_GREET);
+  git("add", ".");
+  git("commit", "-m", "init greet script");
+  git("checkout", "-b", "task5-git");
+  writeGreet(FIXED_GREET);
+  git("add", "task5/greet.sh");
+  git("commit", "-m", "task5: fix typo");
+  git("checkout", "main");
+  git("merge", "task5-git");
+  runGrade({ binDir });
+  const report = readReportFromDisk().tasks.task5;
+  assert.equal(report.max_score, 100);
+  const declared = [30, 30, 40].reduce((a, b) => a + b, 0);
+  assert.equal(declared, 100);
+  assert.equal(t5("Branch Creation").points, 30);
+  assert.equal(t5("Commit").points, 30);
+  assert.equal(t5("Merge / Verify").points, 40);
 });
 

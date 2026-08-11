@@ -2,7 +2,7 @@
 
 本地评测 + 报告解密工具，面试评测系统（`autograding`）的 npm 工具仓。单包双角色：
 
-- **`autograding grade`** —— 候选人本地运行，跑四个 task 的环境检查，把得分加密成报告单 `autograding_report.json`。
+- **`autograding grade`** —— 候选人本地运行，跑五个 task 的环境检查，把得分加密成报告单 `autograding_report.json`。
 - **`autograding decrypt <report>`** —— 云端 Actions 运行，解密报告单，输出 Markdown 得分面板。
 
 配对的模板仓 [`Boyuan-Autograder/interview-autograding-template`](https://github.com/Boyuan-Autograder/interview-autograding-template) 负责分发与展示（候选人 "Use this template" 派生 → 在仓库目录内跑 grade → push 触发 Actions 解密展示）。本工具通过 `github:` 依赖被模板仓引用安装，**不发布到 npmjs.com**。
@@ -30,10 +30,10 @@ npx autograding grade    # 在任意目录跑，task4 会在当前工作目录�
 
 | 命令 | 作用 |
 | --- | --- |
-| `autograding grade` | 跑四个 task 的环境检查，生成加密报告单 `autograding_report.json` |
+| `autograding grade` | 跑五个 task 的环境检查，生成加密报告单 `autograding_report.json` |
 | `autograding decrypt <path>` | 解密报告单，打印 Markdown（也用于写入 `$GITHUB_STEP_SUMMARY`） |
 
-grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环境（OS/git/python3/node/SSH/Docker/Compose），在云端 runner 上跑没有意义；task4 检查候选人在 `task4/` 子目录写的 Makefile。decrypt 只负责解密展示，不参与评测。
+grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环境（OS/git/python3/node/SSH/Docker/Compose），在云端 runner 上跑没有意义；task4 检查候选人在 `task4/` 子目录写的 Makefile；task5 检查候选人在本地派生仓内做的 git 分支/提交/合并。decrypt 只负责解密展示，不参与评测。
 
 ## 报告单结构
 
@@ -54,7 +54,7 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
 }
 ```
 
-## 四个 task 与计分（满分 400）
+## 五个 task 与计分（满分 500）
 
 | task | 检查内容 | 满分 |
 | --- | --- | --- |
@@ -62,6 +62,7 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
 | task2 | Docker 已装、服务运行、用户权限、hello-world、Compose 已装、Compose 拉起验证 nginx | 100 |
 | task3 | 容器内文件操作（目录/文件/内容/复制/tar 打包）+ 15 道 quiz | 100 |
 | task4 | Makefile：make 生成 zip、zip 含全部文件、make clean（工作区在 task4/） | 100 |
+| task5 | Git：分支创建、提交、合并验证（task5-git 分支修 greet.sh 合回 main） | 100 |
 
 task3 的 quiz 题目存在 `src/quiz.json`（15 题，Q1-5 各 4 分、Q6-15 各 3 分），grade 时逐题在终端作答。
 
@@ -77,4 +78,4 @@ npm run typecheck  # tsc --noEmit
 npm test           # build 后跑 CLI 黑盒测试
 ```
 
-测试是 CLI 黑盒：跑在 `dist/` 产物上，测外部可观察行为（grade 产出 → decrypt 消费的对称性、各 task 的 pass/fail），用 mock 的 docker/make/git/node 等命令，不依赖真实环境。
+测试是 CLI 黑盒：跑在 `dist/` 产物上，测外部可观察行为（grade 产出 → decrypt 消费的对称性、各 task 的 pass/fail），用 mock 的 docker/make/git/node 等命令，不依赖真实环境（task5 的 git 夹具用本机真 git）。
