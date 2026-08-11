@@ -33,7 +33,7 @@ npx autograding grade    # 在任意目录跑，task4 会在当前工作目录�
 | `autograding grade` | 跑四个 task 的环境检查，生成加密报告单 `autograding_report.json` |
 | `autograding decrypt <path>` | 解密报告单，打印 Markdown（也用于写入 `$GITHUB_STEP_SUMMARY`） |
 
-grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环境（OS/git/python3/Docker），在云端 runner 上跑没有意义；task4 检查候选人在仓库目录内写的 Makefile。decrypt 只负责解密展示，不参与评测。
+grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环境（OS/git/python3/node/SSH/Docker/Compose），在云端 runner 上跑没有意义；task4 检查候选人在 `task4/` 子目录写的 Makefile。decrypt 只负责解密展示，不参与评测。
 
 ## 报告单结构
 
@@ -47,7 +47,7 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
     "task1": {
       "score": 0,
       "max_score": 100,
-      "test_results": [{ "name": "Environment Check", "passed": true, "points": 50 }]
+      "test_results": [{ "name": "Environment Check", "passed": true, "points": 30 }]
     }
   },
   "total_score": 0
@@ -58,10 +58,10 @@ grade 始终在候选人本机运行：task1-3 检查的是候选人的机器环
 
 | task | 检查内容 | 满分 |
 | --- | --- | --- |
-| task1 | OS 环境、git 已装、python3 已装 | 100 |
-| task2 | Docker 已装、服务运行、用户权限、hello-world 运行 | 100 |
-| task3 | 容器内文件操作（目录/文件/内容/复制）+ 15 道 quiz | 100 |
-| task4 | Makefile：make 生成 zip、zip 含全部文件、make clean | 100 |
+| task1 | OS/WSL 环境、Git≥2.30、Python≥3.10、Node≥20、SSH 密钥配置 | 100 |
+| task2 | Docker 已装、服务运行、用户权限、hello-world、Compose 已装、Compose 拉起验证 nginx | 100 |
+| task3 | 容器内文件操作（目录/文件/内容/复制/tar 打包）+ 15 道 quiz | 100 |
+| task4 | Makefile：make 生成 zip、zip 含全部文件、make clean（工作区在 task4/） | 100 |
 
 task3 的 quiz 题目存在 `src/quiz.json`（15 题，Q1-5 各 4 分、Q6-15 各 3 分），grade 时逐题在终端作答。
 
@@ -77,4 +77,4 @@ npm run typecheck  # tsc --noEmit
 npm test           # build 后跑 CLI 黑盒测试
 ```
 
-测试是 CLI 黑盒：跑在 `dist/` 产物上，测外部可观察行为（grade 产出 → decrypt 消费的对称性、各 task 的 pass/fail），用 mock 的 docker/make 命令，不依赖真实环境。
+测试是 CLI 黑盒：跑在 `dist/` 产物上，测外部可观察行为（grade 产出 → decrypt 消费的对称性、各 task 的 pass/fail），用 mock 的 docker/make/git/node 等命令，不依赖真实环境。

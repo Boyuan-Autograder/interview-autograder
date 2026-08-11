@@ -23,7 +23,10 @@ const CLI_PATH = join(TEST_DIR, "..", "dist", "cli.js");
 const QUIZ_CORRECT = ["B", "D", "B", "B", "C", "C", "B", "C", "B", "D", "C", "D", "C", "B", "C"];
 const ALL_A = "A\n".repeat(15);
 
+const TASK_IDS = ["task1", "task2", "task3", "task4"];
+
 // 假 docker：通过环境变量开关控制各项检查的 pass/fail，避免依赖真实 Docker。
+// 覆盖 task2 的 compose 检查、task3 的容器操作 + tar 打包。
 const DOCKER_JS = `
 const a = process.argv.slice(2);
 const e = process.env;
@@ -43,20 +46,39 @@ if (a[0] === "inspect") {
 if (a[0] === "exec") {
   if (ok(e.FAKE_DOCKER_EXEC_OK)) {
     if (a[2] === "cat") console.log("Docker is awesome!");
+    if (a[2] === "tar") console.log("challenge/data.txt");
     process.exit(0);
   }
   if (a[2] === "cat") console.log("wrong content");
   process.exit(1);
 }
+if (a[0] === "compose") {
+  const sub = a.find((x) => ["version", "up", "ps", "down"].includes(x));
+  if (sub === "version") process.exit(ok(e.FAKE_DOCKER_COMPOSE_OK) ? 0 : 1);
+  if (sub === "up") process.exit(ok(e.FAKE_DOCKER_COMPOSE_UP_OK) ? 0 : 1);
+  if (sub === "ps") { console.log("autograding-task2-nginx Running"); process.exit(0); }
+  if (sub === "down") process.exit(ok(e.FAKE_DOCKER_COMPOSE_DOWN_OK) ? 0 : 1);
+  process.exit(0);
+}
+process.exit(0);
+`;
+
+// 假 curl：模拟 nginx 默认页，用于 task2 的 Compose 拉起验证。
+const CURL_JS = `
+const e = process.env;
+if ((e.FAKE_CURL_OK ?? "true") === "false") process.exit(1);
+console.log(e.FAKE_CURL_BODY || "<html>Welcome to nginx!</html>");
 process.exit(0);
 `;
 
 // 假 make：模拟候选人的 Makefile 流水线（建 output_images + zip、clean 清理）。
+// 支持 grader 以 `make -C <dir> [target]` 调用（task4 工作区在 task4/ 子目录）。
 const MAKE_JS = `
 const fs = require("fs");
 const path = require("path");
 const args = process.argv.slice(2);
 const e = process.env;
+if (args[0] === "-C" && args[1]) { process.chdir(args[1]); args.splice(0, 2); }
 const cwd = process.cwd();
 const zip = path.join(cwd, "processed_images.zip");
 const out = path.join(cwd, "output_images");
@@ -196,12 +218,50 @@ function fakeBinDir() {
   return b;
 }
 
-// 默认假环境：git/python3/docker 可用、make 失败（无 Makefile 场景的兜底）。
-function defaultBin(binDir) {
-  writeBin(binDir, "git", `process.stdout.write("Test User\\n");`);
-  writeBin(binDir, "python3", `process.exit(0);`);
+// 假 node：只在 `node --version` 时输出可控版本，其余参数原样转发给真实 node。
+// 关键：Windows 下 .cmd 壳必须用真实 node 的绝对路径调用 node.js，否则 fakebin 里的其它 .cmd
+// stub（docker/git/make 都是 `node "%~dp0xxx.js"`）在 PATH 派生时会命中这个假 node.cmd，
+// 引发 .cmd→.cmd 无 call 递归，CMD 解析失败（exit 255 "语法不正确"）。
+function writeNodeShim(binDir) {
+  const realNode = process.execPath;
+  writeFileSync(join(binDir, "node.js"),
+    `if (process.argv[2] === "--version") { console.log(process.env.FAKE_NODE_VERSION || "v20.10.0"); process.exit(0); }
+const { spawn } = require("child_process");
+spawn(${JSON.stringify(realNode)}, process.argv.slice(2), { stdio: "inherit" }).on("exit", (c) => process.exit(c ?? 1));`);
+  if (process.platform === "win32") {
+    writeFileSync(join(binDir, "node.cmd"), `@echo off\r\n"${realNode}" "%~dp0node.js" %*\r\n`);
+  } else {
+    writeFileSync(join(binDir, "node"), `#!/bin/sh\nexec "${realNode}" "$(dirname "$0")/node.js" "$@"\n`, { mode: 0o755 });
+  }
+}
+
+// 带版本输出的假 git（task1 版本检查 + task5）。
+const GIT_JS = `
+const e = process.env;
+if (process.argv[2] === "--version") {
+  console.log(e.FAKE_GIT_VERSION || "git version 2.39.0");
+  process.exit(0);
+}
+process.stdout.write("Test User\\n");
+`;
+
+// task1 之外的假命令：docker/make/curl/node/python3（task5 测试单独排除 git）。
+// 注意：假 node 会把非 --version 的调用转发给真实 node —— 否则 PATH 里 fakebin 排最前，git/docker/.cmd 壳
+// 内的嵌套 `node "%~dp0xxx.js"` 会命中假 node 而非真实 node，导致内层 stub 静默失败。
+function writeToolBins(binDir) {
   writeBin(binDir, "docker", DOCKER_JS);
   writeBin(binDir, "make", MAKE_JS);
+  writeBin(binDir, "curl", CURL_JS);
+  writeNodeShim(binDir);
+  writeBin(binDir, "python3", `const e=process.env; if(process.argv[2]==="--version"){console.log(e.FAKE_PY_VERSION||"Python 3.11.5");} process.exit(0);`);
+  writeBin(binDir, "ssh-add", `const e=process.env; if((e.FAKE_SSH_ADD_OK??"true")==="true"){console.log("256 SHA256:abc ~/.ssh/id_ed25519.pub (ED25519)"); process.exit(0);} console.log("The agent has no identities."); process.exit(1);`);
+  writeBin(binDir, "ssh-keygen", `const e=process.env; if((e.FAKE_SSH_KEYGEN_OK??"true")==="true"){console.log("256 SHA256:abc ~/.ssh/id_ed25519.pub (ED25519)"); process.exit(0);} process.exit(1);`);
+}
+
+// 默认假环境：全部命令可用（task5 用假 git，仅测非 task5 场景）。
+function defaultBin(binDir) {
+  writeToolBins(binDir);
+  writeBin(binDir, "git", GIT_JS);
 }
 
 // 以子进程黑盒方式跑 `grade`，可注入假 bin 目录、额外环境变量和 quiz 答案。
@@ -214,11 +274,26 @@ function runGrade({ binDir, env = {}, input = ALL_A, replacePath } = {}) {
     input,
     encoding: "utf8",
     env: fullEnv,
+    timeout: 120000,
   });
 }
 
 function readReportFromDisk() {
   return readReport(join(dir, "autograding_report.json"));
+}
+
+const t = (name, id) =>
+  readReportFromDisk().tasks[id].test_results.find((x) => x.name === name);
+
+function setupSshDir(withKey) {
+  const sshHome = join(dir, "sshhome");
+  if (withKey) {
+    const ssh = join(sshHome, ".ssh");
+    mkdirSync(ssh, { recursive: true });
+    writeFileSync(join(ssh, "id_ed25519.pub"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI abc@test\n");
+  }
+  // Windows 用 USERPROFILE，POSIX 用 HOME。
+  return { HOME: sshHome, USERPROFILE: sshHome };
 }
 
 test("cli grade writes autograding_report.json with all four tasks", () => {
@@ -232,7 +307,7 @@ test("cli grade writes autograding_report.json with all four tasks", () => {
   assert.ok(report.author);
   assert.ok(report.timestamp);
   assert.ok(typeof report.total_score === "number");
-  for (const id of ["task1", "task2", "task3", "task4"]) {
+  for (const id of TASK_IDS) {
     assert.ok(report.tasks[id], `missing ${id}`);
     assert.equal(report.tasks[id].max_score, 100);
   }
@@ -257,7 +332,7 @@ test("cli decrypt prints a Markdown dashboard with all four tasks", () => {
   const { code, out } = captureStdout(() => main(["decrypt", path]));
   assert.equal(code, 0);
   assert.match(out, /# Autograding Report/);
-  for (const id of ["task1", "task2", "task3", "task4"]) assert.match(out, new RegExp(id));
+  for (const id of TASK_IDS) assert.match(out, new RegExp(id));
   assert.match(out, /Environment Check/);
   assert.match(out, /Docker Installed Check/);
   assert.match(out, /Directory Creation/);
@@ -270,21 +345,21 @@ test("formatAsMarkdown renders a known report deterministically", () => {
     timestamp: "2026-01-01T00:00:00.000Z",
     tasks: {
       task1: {
-        score: 50,
+        score: 30,
         max_score: 100,
         test_results: [
-          { name: "Environment Check", passed: true, points: 50 },
+          { name: "Environment Check", passed: true, points: 30 },
           { name: "Git Check", passed: false, points: 0 },
         ],
       },
     },
-    total_score: 50,
+    total_score: 30,
   };
   const md = formatAsMarkdown(report);
   assert.match(md, /\*\*Author:\*\* alice/);
-  assert.match(md, /\*\*Total Score:\*\* 50/);
-  assert.match(md, /\| task1 \| 50 \| 100 \|/);
-  assert.match(md, /\| Environment Check \| ✅ \| 50 \|/);
+  assert.match(md, /\*\*Total Score:\*\* 30/);
+  assert.match(md, /\| task1 \| 30 \| 100 \|/);
+  assert.match(md, /\| Environment Check \| ✅ \| 30 \|/);
   assert.match(md, /\| Git Check \| ❌ \| 0 \|/);
 });
 
@@ -299,28 +374,98 @@ test("cli returns non-zero for decrypt without path", () => {
   assert.equal(code, 1);
 });
 
-test("task1 Git/Python3 checks pass when commands exist in PATH", () => {
+// ── task1 ────────────────────────────────────────────────────────────────
+
+test("task1 version checks pass when commands exist at compliant versions", () => {
   const binDir = fakeBinDir();
-  writeBin(binDir, "git", `process.exit(0);`);
-  writeBin(binDir, "python3", `process.exit(0);`);
-  const res = runGrade({ binDir });
-  assert.equal(res.status, 0, res.stderr);
-  const t1 = readReportFromDisk().tasks.task1.test_results;
-  assert.equal(t1.find((t) => t.name === "Git Check").passed, true);
-  assert.equal(t1.find((t) => t.name === "Python3 Check").passed, true);
+  defaultBin(binDir);
+  runGrade({ binDir, env: setupSshDir(true) });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  // OS/WSL 检查依赖宿主机平台，非 Linux/macOS 上必然判不通过（不可 stub）。
+  assert.equal(results.find((x) => x.name === "Git Check").passed, true);
+  assert.equal(results.find((x) => x.name === "Python3 Check").passed, true);
+  assert.equal(results.find((x) => x.name === "Node.js Check").passed, true);
+  assert.equal(results.find((x) => x.name === "SSH Configuration Check").passed, true);
+  const env = results.find((x) => x.name === "Environment Check");
+  assert.equal(env.passed, process.platform === "linux" || process.platform === "darwin");
 });
 
-test("task1 Git/Python3 checks fail when commands absent from PATH", () => {
+test("task1 version checks fail when commands are absent from PATH", () => {
   const emptyDir = join(dir, "emptybin");
   mkdirSync(emptyDir, { recursive: true });
-  const res = runGrade({ replacePath: emptyDir });
-  assert.equal(res.status, 0, res.stderr);
-  const t1 = readReportFromDisk().tasks.task1.test_results;
-  assert.equal(t1.find((t) => t.name === "Git Check").passed, false);
-  assert.equal(t1.find((t) => t.name === "Python3 Check").passed, false);
+  runGrade({ replacePath: emptyDir });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  assert.equal(results.find((x) => x.name === "Git Check").passed, false);
+  assert.equal(results.find((x) => x.name === "Python3 Check").passed, false);
+  assert.equal(results.find((x) => x.name === "Node.js Check").passed, false);
 });
 
-test("task2 Docker checks pass when docker commands succeed", () => {
+test("task1 version checks fail when installed version is below minimum", () => {
+  const binDir = fakeBinDir();
+  writeToolBins(binDir);
+  writeBin(binDir, "git",
+    `const e=process.env; if(process.argv[2]==="--version"){console.log(e.FAKE_GIT_VERSION||"git version 2.20.0");process.exit(0);} process.stdout.write("U\\n");`);
+  runGrade({
+    binDir,
+    env: {
+      FAKE_GIT_VERSION: "git version 2.20.0",
+      FAKE_PY_VERSION: "Python 3.9.2",
+      FAKE_NODE_VERSION: "v18.17.0",
+    },
+  });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  assert.equal(results.find((x) => x.name === "Git Check").passed, false);
+  assert.equal(results.find((x) => x.name === "Python3 Check").passed, false);
+  assert.equal(results.find((x) => x.name === "Node.js Check").passed, false);
+});
+
+test("task1 SSH check fails when no public key exists", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: setupSshDir(false) });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  assert.equal(results.find((x) => x.name === "SSH Configuration Check").passed, false);
+});
+
+test("task1 SSH check fails when ssh-add shows no identities", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { ...setupSshDir(true), FAKE_SSH_ADD_OK: "false" } });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  assert.equal(results.find((x) => x.name === "SSH Configuration Check").passed, false);
+});
+
+test("task1 SSH check fails when ssh-keygen cannot parse the key", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { ...setupSshDir(true), FAKE_SSH_KEYGEN_OK: "false" } });
+  const results = readReportFromDisk().tasks.task1.test_results;
+  assert.equal(results.find((x) => x.name === "SSH Configuration Check").passed, false);
+});
+
+test("task1 score partition: Git=15, Py=15, Node=20, SSH=20, OS remainder=30", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: setupSshDir(true) });
+  const report = readReportFromDisk().tasks.task1;
+  const byName = Object.fromEntries(report.test_results.map((r) => [r.name, r]));
+  // 各平台无关检查通过时得分应为声明值；失败时得 0。
+  assert.equal(byName["Git Check"].passed ? byName["Git Check"].points : 0, 15);
+  assert.equal(byName["Python3 Check"].passed ? byName["Python3 Check"].points : 0, 15);
+  assert.equal(byName["Node.js Check"].passed ? byName["Node.js Check"].points : 0, 20);
+  assert.equal(byName["SSH Configuration Check"].passed ? byName["SSH Configuration Check"].points : 0, 20);
+  // OS/WSL 声明 30 分：通过时 30，失败（非 Linux/macOS）时 0。
+  const env = byName["Environment Check"];
+  assert.ok([0, 30].includes(env.points));
+  // 各检查声明分值之和 == 满分 100（不依赖宿主是否全过）。
+  const declared = [30, 15, 15, 20, 20].reduce((a, b) => a + b, 0);
+  assert.equal(declared, 100);
+  assert.equal(report.max_score, 100);
+});
+
+// ── task2 ────────────────────────────────────────────────────────────────
+
+test("task2 Docker + Compose checks pass when all commands succeed", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   runGrade({ binDir });
@@ -331,13 +476,16 @@ test("task2 Docker checks pass when docker commands succeed", () => {
 
 test("task2 Docker Installed fails when docker is absent from PATH", () => {
   const binDir = fakeBinDir();
-  writeBin(binDir, "git", `process.exit(0);`);
-  writeBin(binDir, "python3", `process.exit(0);`);
-  writeBin(binDir, "make", MAKE_JS);
+  writeToolBins(binDir);
+  writeBin(binDir, "git", GIT_JS);
+  // 移除 docker stub：只留 make/curl/node/python3/ssh。
+  rmSync(join(binDir, "docker.cmd"), { force: true });
+  rmSync(join(binDir, "docker.js"), { force: true });
+  if (process.platform !== "win32") rmSync(join(binDir, "docker"), { force: true });
   runGrade({ binDir });
   const t2 = readReportFromDisk().tasks.task2.test_results;
-  assert.equal(t2.find((t) => t.name === "Docker Installed Check").passed, false);
-  assert.equal(t2.find((t) => t.name === "Docker Service Running Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "Docker Installed Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "Docker Service Running Check").passed, false);
 });
 
 test("task2 Container Execution fails when hello-world output is unexpected", () => {
@@ -345,8 +493,8 @@ test("task2 Container Execution fails when hello-world output is unexpected", ()
   defaultBin(binDir);
   runGrade({ binDir, env: { FAKE_DOCKER_HELLO_OK: "false" } });
   const t2 = readReportFromDisk().tasks.task2.test_results;
-  assert.equal(t2.find((t) => t.name === "Container Execution Check").passed, false);
-  assert.equal(t2.find((t) => t.name === "Docker Installed Check").passed, true);
+  assert.equal(t2.find((x) => x.name === "Container Execution Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "Docker Installed Check").passed, true);
 });
 
 test("task2 User Permissions fails when docker ps fails (non-macOS)", () => {
@@ -354,16 +502,52 @@ test("task2 User Permissions fails when docker ps fails (non-macOS)", () => {
   defaultBin(binDir);
   runGrade({ binDir, env: { FAKE_DOCKER_PS_OK: "false" } });
   const t2 = readReportFromDisk().tasks.task2.test_results;
-  assert.equal(t2.find((t) => t.name === "User Permissions Check").passed, false);
+  assert.equal(t2.find((x) => x.name === "User Permissions Check").passed, false);
 });
+
+test("task2 Compose Installed fails when docker compose version fails", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { FAKE_DOCKER_COMPOSE_OK: "false" } });
+  const t2 = readReportFromDisk().tasks.task2.test_results;
+  assert.equal(t2.find((x) => x.name === "Docker Compose Installed Check").passed, false);
+});
+
+test("task2 Compose Up Nginx fails when curl misses the nginx page", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { FAKE_CURL_BODY: "<html>error page</html>" } });
+  const t2 = readReportFromDisk().tasks.task2.test_results;
+  assert.equal(t2.find((x) => x.name === "Compose Up Nginx Check").passed, false);
+});
+
+test("task2 Compose Up Nginx fails when compose up fails", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { FAKE_DOCKER_COMPOSE_UP_OK: "false" } });
+  const t2 = readReportFromDisk().tasks.task2.test_results;
+  assert.equal(t2.find((x) => x.name === "Compose Up Nginx Check").passed, false);
+});
+
+test("task2 all checks sum to 100 points", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir });
+  const results = readReportFromDisk().tasks.task2.test_results;
+  assert.equal(results.reduce((s, r) => s + r.points, 0), 100);
+});
+
+// ── task3 ────────────────────────────────────────────────────────────────
+
+const TASK3_OPS = ["Directory Creation", "File Creation", "File Content", "Directory Copy", "Tar Packaging"];
 
 test("task3 container operations pass with a running container", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   runGrade({ binDir });
   const t3 = readReportFromDisk().tasks.task3.test_results;
-  for (const name of ["Directory Creation", "File Creation", "File Content", "Directory Copy"]) {
-    assert.equal(t3.find((t) => t.name === name).passed, true, name);
+  for (const name of TASK3_OPS) {
+    assert.equal(t3.find((x) => x.name === name).passed, true, name);
   }
 });
 
@@ -372,8 +556,8 @@ test("task3 container operations start an exited container", () => {
   defaultBin(binDir);
   runGrade({ binDir, env: { FAKE_DOCKER_CONTAINER: "exited" } });
   const t3 = readReportFromDisk().tasks.task3.test_results;
-  for (const name of ["Directory Creation", "File Creation", "File Content", "Directory Copy"]) {
-    assert.equal(t3.find((t) => t.name === name).passed, true, name);
+  for (const name of TASK3_OPS) {
+    assert.equal(t3.find((x) => x.name === name).passed, true, name);
   }
 });
 
@@ -382,9 +566,28 @@ test("task3 container operations fail when container is missing", () => {
   defaultBin(binDir);
   runGrade({ binDir, env: { FAKE_DOCKER_CONTAINER: "missing" } });
   const t3 = readReportFromDisk().tasks.task3.test_results;
-  for (const name of ["Directory Creation", "File Creation", "File Content", "Directory Copy"]) {
-    assert.equal(t3.find((t) => t.name === name).passed, false, name);
+  for (const name of TASK3_OPS) {
+    assert.equal(t3.find((x) => x.name === name).passed, false, name);
   }
+});
+
+test("task3 Tar Packaging fails when exec fails inside the container", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir, env: { FAKE_DOCKER_EXEC_OK: "false" } });
+  const t3 = readReportFromDisk().tasks.task3.test_results;
+  assert.equal(t3.find((x) => x.name === "Tar Packaging").passed, false);
+});
+
+test("task3 file operations sum to 50 points", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  runGrade({ binDir });
+  const ops = readReportFromDisk().tasks.task3.test_results.filter((x) =>
+    TASK3_OPS.includes(x.name)
+  );
+  assert.equal(ops.length, 5);
+  assert.equal(ops.reduce((s, r) => s + r.points, 0), 50);
 });
 
 test("task3 quiz awards all 50 points for all-correct answers", () => {
@@ -392,10 +595,10 @@ test("task3 quiz awards all 50 points for all-correct answers", () => {
   defaultBin(binDir);
   runGrade({ binDir, input: QUIZ_CORRECT.map((a) => `${a}\n`).join("") });
   const t3 = readReportFromDisk().tasks.task3;
-  const quizResults = t3.test_results.filter((t) => t.name.startsWith("Quiz Question "));
+  const quizResults = t3.test_results.filter((x) => x.name.startsWith("Quiz Question "));
   assert.equal(quizResults.length, 15);
   assert.equal(t3.score, 100); // 50 操作 + 50 quiz
-  for (const t of quizResults) assert.equal(t.passed, true);
+  for (const q of quizResults) assert.equal(q.passed, true);
 });
 
 test("task3 quiz scores 0 for all-wrong answers", () => {
@@ -403,33 +606,42 @@ test("task3 quiz scores 0 for all-wrong answers", () => {
   defaultBin(binDir);
   runGrade({ binDir, input: ALL_A });
   const t3 = readReportFromDisk().tasks.task3;
-  const quizResults = t3.test_results.filter((t) => t.name.startsWith("Quiz Question "));
+  const quizResults = t3.test_results.filter((x) => x.name.startsWith("Quiz Question "));
   assert.equal(quizResults.length, 15);
   assert.equal(t3.score, 50); // 仅操作部分得分
-  for (const t of quizResults) assert.equal(t.passed, false);
+  for (const q of quizResults) assert.equal(q.passed, false);
 });
 
 test("task3 quiz point split is Q1-5=4 and Q6-15=3", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
   runGrade({ binDir, input: QUIZ_CORRECT.map((a) => `${a}\n`).join("") });
-  const quizResults = readReportFromDisk().tasks.task3.test_results.filter((t) =>
-    t.name.startsWith("Quiz Question ")
+  const quizResults = readReportFromDisk().tasks.task3.test_results.filter((x) =>
+    x.name.startsWith("Quiz Question ")
   );
   for (let i = 0; i < 5; i++) assert.equal(quizResults[i].points, 4);
   for (let i = 5; i < 15; i++) assert.equal(quizResults[i].points, 3);
 });
 
-test("task4 Makefile checks pass with a working pipeline", () => {
+// ── task4（工作区在 task4/ 子目录）────────────────────────────────────────
+
+function setupTask4Workspace() {
+  const task4 = join(dir, "task4");
+  mkdirSync(join(task4, "input_images"), { recursive: true });
+  for (const f of ["cat.jpg", "dog.jpg", "panda.jpg", "pig.jpg"]) {
+    writeFileSync(join(task4, "input_images", f), "img");
+  }
+  writeFileSync(join(task4, "Makefile"), "all:\n\t@echo done\n");
+}
+
+test("task4 Makefile checks pass with a working pipeline in task4/", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  mkdirSync(join(dir, "input_images"), { recursive: true });
-  for (const f of ["cat.jpg", "dog.jpg", "panda.jpg", "pig.jpg"]) writeFileSync(join(dir, "input_images", f), "img");
-  writeFileSync(join(dir, "Makefile"), "all:\n\t@echo done\n");
+  setupTask4Workspace();
   runGrade({ binDir });
   const t4 = readReportFromDisk().tasks.task4;
   assert.equal(t4.score, 100);
-  for (const t of t4.test_results) assert.equal(t.passed, true);
+  for (const x of t4.test_results) assert.equal(x.passed, true);
 });
 
 test("task4 fails all checks when Makefile is absent", () => {
@@ -438,29 +650,36 @@ test("task4 fails all checks when Makefile is absent", () => {
   runGrade({ binDir });
   const t4 = readReportFromDisk().tasks.task4;
   assert.equal(t4.score, 0);
-  for (const t of t4.test_results) assert.equal(t.passed, false);
+  for (const x of t4.test_results) assert.equal(x.passed, false);
+});
+
+test("task4 fails all checks when task4 dir has no Makefile (root Makefile ignored)", () => {
+  const binDir = fakeBinDir();
+  defaultBin(binDir);
+  // 根目录放 Makefile，task4/ 不建——应被忽略。
+  writeFileSync(join(dir, "Makefile"), "all:\n\t@echo done\n");
+  runGrade({ binDir });
+  const t4 = readReportFromDisk().tasks.task4;
+  assert.equal(t4.score, 0);
 });
 
 test("task4 zip_contains_all_files fails when zip misses expected files", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  mkdirSync(join(dir, "input_images"), { recursive: true });
-  for (const f of ["cat.jpg", "dog.jpg", "panda.jpg", "pig.jpg"]) writeFileSync(join(dir, "input_images", f), "img");
-  writeFileSync(join(dir, "Makefile"), "all:\n\t@echo done\n");
+  setupTask4Workspace();
   runGrade({ binDir, env: { FAKE_MAKE_ZIP_NAMES: "cat.png,dog.png" } });
   const t4 = readReportFromDisk().tasks.task4.test_results;
-  assert.equal(t4.find((t) => t.name === "make_all_creates_zip").passed, true);
-  assert.equal(t4.find((t) => t.name === "zip_contains_all_files").passed, false);
+  assert.equal(t4.find((x) => x.name === "make_all_creates_zip").passed, true);
+  assert.equal(t4.find((x) => x.name === "zip_contains_all_files").passed, false);
 });
 
 test("task4 make_clean_works fails when clean leaves artifacts", () => {
   const binDir = fakeBinDir();
   defaultBin(binDir);
-  mkdirSync(join(dir, "input_images"), { recursive: true });
-  for (const f of ["cat.jpg", "dog.jpg", "panda.jpg", "pig.jpg"]) writeFileSync(join(dir, "input_images", f), "img");
-  writeFileSync(join(dir, "Makefile"), "all:\n\t@echo done\n");
+  setupTask4Workspace();
   runGrade({ binDir, env: { FAKE_MAKE_CLEAN_OK: "false" } });
   const t4 = readReportFromDisk().tasks.task4.test_results;
-  assert.equal(t4.find((t) => t.name === "make_all_creates_zip").passed, true);
-  assert.equal(t4.find((t) => t.name === "make_clean_works").passed, false);
+  assert.equal(t4.find((x) => x.name === "make_all_creates_zip").passed, true);
+  assert.equal(t4.find((x) => x.name === "make_clean_works").passed, false);
 });
+

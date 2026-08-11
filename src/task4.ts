@@ -4,6 +4,7 @@ import { runsOk, check } from "./commands.js";
 import { listZipFiles } from "./zip.js";
 import type { GradingTask, TestResult, TaskResult } from "./types.js";
 
+const TASK4_DIR = "task4";
 const INPUT_DIR = "input_images";
 const OUTPUT_DIR = "output_images";
 const ZIP_FILE = "processed_images.zip";
@@ -36,10 +37,11 @@ export const task4: GradingTask = {
   maxScore: 100,
   run(): TaskResult {
     const cwd = process.cwd();
-    const makefile = join(cwd, "Makefile");
-    const inputDir = join(cwd, INPUT_DIR);
-    const outputDir = join(cwd, OUTPUT_DIR);
-    const zipFile = join(cwd, ZIP_FILE);
+    const base = join(cwd, TASK4_DIR);
+    const makefile = join(base, "Makefile");
+    const inputDir = join(base, INPUT_DIR);
+    const outputDir = join(base, OUTPUT_DIR);
+    const zipFile = join(base, ZIP_FILE);
 
     const results: TestResult[] = [];
     if (!existsSync(makefile)) {
@@ -50,14 +52,14 @@ export const task4: GradingTask = {
       return { score: 0, max_score: this.maxScore, test_results: results };
     }
 
-    runsOk("make clean"); // 先清空，保证从干净状态开始
-    runsOk("make");
+    runsOk(`make -C ${TASK4_DIR} clean`); // 先清空，保证从干净状态开始
+    runsOk(`make -C ${TASK4_DIR}`);
 
     const zipCreated = existsSync(zipFile);
     results.push(check("make_all_creates_zip", zipCreated, 30));
     results.push(check("zip_contains_all_files", zipCreated && zipContainsExpected(zipFile, inputDir), 40));
 
-    runsOk("make clean");
+    runsOk(`make -C ${TASK4_DIR} clean`);
     const cleanOk = !existsSync(outputDir) && !existsSync(zipFile);
     results.push(check("make_clean_works", cleanOk, 30));
 

@@ -83,12 +83,20 @@ export const task3: GradingTask = {
     add(
       "File Content",
       ready && runOutput(`docker exec ${CONTAINER} cat /challenge/data.txt`) === EXPECTED_CONTENT,
-      15
+      10
     );
     add(
       "Directory Copy",
       ready && runOutput(`docker exec ${CONTAINER} cat /opt/challenge/data.txt`) === EXPECTED_CONTENT,
-      15
+      10
+    );
+    // tar 打包：/challenge.tar 存在 且 tar -tf 内容含 data.txt（或 challenge/data.txt）。
+    const tarList = ready ? runOutput(`docker exec ${CONTAINER} tar -tf /challenge.tar`) ?? "" : "";
+    add(
+      "Tar Packaging",
+      ready && runsOk(`docker exec ${CONTAINER} test -f /challenge.tar`)
+        && (tarList.includes("data.txt") || tarList.includes("challenge/data.txt")),
+      10
     );
 
     runQuiz(add);
