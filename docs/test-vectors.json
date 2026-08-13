@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "description": "报告单密文信封交叉验证向量(官网 Java 解密契约,见 docs/report-format.md)。一次性冻结:每次加密 IV 随机,重加密结果不会一致,验证只走解密方向。",
+  "vectors": [
+    {
+      "id": "default-key-full-report-v1",
+      "key_path": "default",
+      "description": "默认密钥 + 完整 5-task 报告明文(总分 500),供 Java 解密器端到端验证信封与明文结构。",
+      "plaintext": "{\"author\":\"demo_candidate\",\"timestamp\":\"2026-08-13T10:00:00.000Z\",\"tasks\":{\"task1\":{\"score\":100,\"max_score\":100,\"test_results\":[{\"name\":\"Overall Environment Check\",\"passed\":true,\"points\":30},{\"name\":\"Git Check\",\"passed\":true,\"points\":15},{\"name\":\"Python3 Check\",\"passed\":true,\"points\":15},{\"name\":\"Node.js Check\",\"passed\":true,\"points\":20},{\"name\":\"SSH Keys Check\",\"passed\":true,\"points\":20}]},\"task2\":{\"score\":100,\"max_score\":100,\"test_results\":[{\"name\":\"Docker Installed Check\",\"passed\":true,\"points\":15},{\"name\":\"Docker Service Running Check\",\"passed\":true,\"points\":15},{\"name\":\"User Permissions Check\",\"passed\":true,\"points\":15},{\"name\":\"Container Execution Check\",\"passed\":true,\"points\":15},{\"name\":\"Compose Installed Check\",\"passed\":true,\"points\":15},{\"name\":\"Nginx Service Reachable Check\",\"passed\":true,\"points\":25}]},\"task3\":{\"score\":100,\"max_score\":100,\"test_results\":[{\"name\":\"Directory Creation\",\"passed\":true,\"points\":10},{\"name\":\"File Creation\",\"passed\":true,\"points\":10},{\"name\":\"File Content\",\"passed\":true,\"points\":10},{\"name\":\"Directory Copy\",\"passed\":true,\"points\":10},{\"name\":\"Tar Packaging\",\"passed\":true,\"points\":10},{\"name\":\"Quiz\",\"passed\":true,\"points\":50}]},\"task4\":{\"score\":100,\"max_score\":100,\"test_results\":[{\"name\":\"make_all_creates_zip\",\"passed\":true,\"points\":30},{\"name\":\"zip_contains_all_files\",\"passed\":true,\"points\":40},{\"name\":\"make_clean_works\",\"passed\":true,\"points\":30}]},\"task5\":{\"score\":100,\"max_score\":100,\"test_results\":[{\"name\":\"Branch Check\",\"passed\":true,\"points\":30},{\"name\":\"Commit Check\",\"passed\":true,\"points\":30},{\"name\":\"Merge Check\",\"passed\":true,\"points\":40}]}},\"total_score\":500}",
+      "payload": {
+        "algorithm": "aes-256-gcm",
+        "iv": "ZYZdMlgs6W6G2B5n",
+        "ciphertext": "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",
+        "tag": "hHtiNcQST7aqqwjaEs1kjg=="
+      }
+    },
+    {
+      "id": "env-key-minimal-v1",
+      "key_path": "env",
+      "secret_b64": "VmVjdG9yS2V5LTIwMjYtMDgtMTM=",
+      "description": "AUTOGRADING_SECRET 自定义密钥 + 最小明文,专测环境变量覆盖密钥路径两端一致。",
+      "plaintext": "{\"note\":\"custom-secret-key-path\",\"ok\":true}",
+      "payload": {
+        "algorithm": "aes-256-gcm",
+        "iv": "j0xqfedgOwuCNwOn",
+        "ciphertext": "TuqEwhReFpgh8MBa7HK+LkWszA0/V/nT0BBRcdZIdiDQdwDRSNHfrmuwGQ==",
+        "tag": "eVhAC56ovDXcEInZmHNy3w=="
+      }
+    }
+  ]
+}
