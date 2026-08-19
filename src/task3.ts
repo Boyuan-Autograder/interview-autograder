@@ -14,7 +14,12 @@ const quiz: QuizQuestion[] = JSON.parse(
 );
 
 // 阻塞式读取 stdin 的一行。候选人在交互终端逐行作答；
-// 管道输入（含测试）同样一行一读。EOF/失败返回 null。
+// 管道输入（含测试）同样一行一读。EOF/致命错误返回 null。
+// POSIX 上访问 process.stdin.isTTY 会初始化 stdin 流，libuv 随之把 TTY fd 置为
+// 非阻塞：暂时无输入时 readSync 抛 EAGAIN/EWOULDBLOCK（≠ EOF），系统调用被信号
+// 打断则抛 EINTR——三者都必须重试等待，绝不能当成 stdin 关闭（issue #8）。
+const stdinRetryWait = new Int32Array(new SharedArrayBuffer(4));
+
 function readLineSync(): string | null {
   const fd = process.stdin.fd;
   const buf = Buffer.alloc(1);
@@ -23,7 +28,12 @@ function readLineSync(): string | null {
     let n = 0;
     try {
       n = readSync(fd, buf, 0, 1, null);
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EAGAIN" || code === "EWOULDBLOCK" || code === "EINTR") {
+        Atomics.wait(stdinRetryWait, 0, 0, 10);
+        continue;
+      }
       return null;
     }
     if (n === 0) return null; // EOF

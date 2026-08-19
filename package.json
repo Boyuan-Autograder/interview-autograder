@@ -1,6 +1,6 @@
 {
   "name": "@boyuan-autograder/interview-autograder",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "description": "本地评测 + 报告解密工具：跑五个 task 的环境检查并生成加密报告单",
   "type": "module",
   "bin": {
